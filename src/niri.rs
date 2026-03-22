@@ -5369,7 +5369,11 @@ impl Niri {
         });
     }
 
-    fn queue_estimated_vblank_timer(&mut self, output: Output, target_presentation_time: Duration) {
+    pub fn queue_estimated_vblank_timer(
+        &mut self,
+        output: Output,
+        target_presentation_time: Duration,
+    ) {
         let output_state = self.output_state.get_mut(&output).unwrap();
         match mem::take(&mut output_state.redraw_state) {
             RedrawState::Idle => unreachable!(),
@@ -5446,6 +5450,10 @@ impl Niri {
 
         if output_state.unfinished_animations_remain {
             self.queue_redraw(&output);
+        } else if backend.is_tty_virtual_output(&output) {
+            // Virtual outputs on the tty backend don't go through the GPU rendering that sets
+            // surface_primary_scanout_output, so they need a different frame callback path.
+            self.send_frame_callbacks_for_virtual_output(&output);
         } else {
             let monitors_active = self.monitors_active && backend.is_active();
             self.send_frame_callbacks(&output, monitors_active);
@@ -5910,6 +5918,38 @@ impl Niri {
 
         if let CursorImageStatus::Surface(surface) = self.cursor_manager.cursor_image() {
             send_frames_surface_tree(surface, output, frame_callback_time, None, should_send);
+        }
+    }
+
+    /// Send frame callbacks for a virtual output.
+    ///
+    /// Unlike `send_frame_callbacks`, this does not check `surface_primary_scanout_output`
+    /// because virtual outputs don't go through the GPU rendering pipeline that sets it.
+    pub fn send_frame_callbacks_for_virtual_output(&mut self, output: &Output) {
+        let _span = tracy_client::span!("Niri::send_frame_callbacks_for_virtual_output");
+
+        let frame_callback_time = get_monotonic_time();
+
+        for mapped in self.layout.windows_for_output_mut(output) {
+            mapped.send_frame(output, frame_callback_time, None, |_, _| {
+                Some(output.clone())
+            });
+        }
+
+        for surface in layer_map_for_output(output).layers() {
+            surface.send_frame(output, frame_callback_time, None, |_, _| {
+                Some(output.clone())
+            });
+        }
+
+        if let Some(surface) = &self.output_state[output].lock_surface {
+            send_frames_surface_tree(
+                surface.wl_surface(),
+                output,
+                frame_callback_time,
+                None,
+                |_, _| Some(output.clone()),
+            );
         }
     }
 
