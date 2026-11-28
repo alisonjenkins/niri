@@ -2304,6 +2304,11 @@ mod mru_tests {
 /// projection is up. The real cursor must stay on the physical output it is on: a virtual
 /// output's global-space geometry never places, wraps, clamps or offsets it.
 mod input_tests {
+    use std::panic::resume_unwind;
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::thread;
+    use std::time::Duration;
+
     use niri_config::input::{WarpMouseToFocus, WarpMouseToFocusMode};
     use niri_config::{Action, Config};
     use smithay::backend::input::InputTime;
@@ -2681,6 +2686,59 @@ mod input_tests {
         click(&mut f);
 
         assert_back_on_the_viewer(&mut f, &viewer, 0);
+    }
+
+    /// Far longer than a click takes on a loaded machine, short enough to fail a hung run.
+    const CLICK_DEADLINE: Duration = Duration::from_secs(30);
+
+    /// Runs `body` on its own thread and fails if it does not finish: a lock taken twice on
+    /// the compositor thread hangs for good instead of panicking.
+    fn within_deadline(body: impl FnOnce() + Send + 'static) {
+        let (done, finished) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            body();
+            let _ = done.send(());
+        });
+        match finished.recv_timeout(CLICK_DEADLINE) {
+            Ok(()) => worker.join().unwrap(),
+            Err(RecvTimeoutError::Disconnected) => resume_unwind(worker.join().unwrap_err()),
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("the compositor thread hung for {CLICK_DEADLINE:?}")
+            }
+        }
+    }
+
+    #[test]
+    fn clicking_a_source_window_with_the_pointer_on_the_source_views_it() {
+        within_deadline(|| {
+            let mut f = set_up_with(warp_config(), (5120, 1440), &[("steam", 1280, 800)]);
+            let viewer = f.niri_output(1);
+            let id = f.add_client();
+            let steam = output_named(&mut f, "steam");
+            let window = map_window_on(&mut f, id, &steam, 400, 300);
+            f.niri().layout.focus_output(&viewer);
+
+            toggle_overview(&mut f);
+            // The source's own place in the global space, which no screen shows.
+            let target = window_center_on(f.niri(), &steam, &window) + geometry(&mut f, &steam).loc;
+            move_pointer_to(&mut f, target);
+            let pointer = pointer(&mut f);
+            assert_eq!(
+                f.niri().physical_output_under(pointer).map(|(o, _)| o),
+                Some(&steam),
+                "the pointer should lie on the source itself"
+            );
+            assert!(
+                f.niri().window_under_cursor().is_some(),
+                "the click should land on the source's window"
+            );
+            click(&mut f);
+
+            let viewing = f.niri().projection_state.viewing.clone().unwrap();
+            assert_eq!(viewing.viewer, viewer.name());
+            assert_eq!(viewing.source, "steam");
+            assert!(!f.niri().layout.is_overview_open());
+        });
     }
 
     /// The desk's overview and monitor binds; steam lies right of the viewer.
