@@ -528,6 +528,12 @@ impl Window {
         self.surface.attach(None, 0, 0);
     }
 
+    pub fn request_frame(&self) -> Arc<SyncData> {
+        let data = Arc::new(SyncData::default());
+        self.surface.frame(&self.qh, data.clone());
+        data
+    }
+
     pub fn set_size(&self, w: u16, h: u16) {
         self.viewport.set_destination(i32::from(w), i32::from(h));
     }
