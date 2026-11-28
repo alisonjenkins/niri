@@ -3607,7 +3607,13 @@ impl Niri {
             }
             usable
         });
-        let Some(viewer) = preferred.cloned().or_else(|| self.pick_viewer()) else {
+        // A named input output already is where the pointer or touch was, and its caller may be
+        // a pointer grab, which holds the lock that reading the pointer takes.
+        let pointer_pos = match input_output {
+            Some(_) => None,
+            None => self.pointer_pos(),
+        };
+        let Some(viewer) = preferred.cloned().or_else(|| self.pick_viewer(pointer_pos)) else {
             return Err(VirtualOutputError::NoViewer(name.to_owned()));
         };
 
@@ -3743,7 +3749,7 @@ impl Niri {
     /// used.
     pub fn show_view_output_error(&mut self, error: &VirtualOutputError) {
         let Some(output) = self
-            .pick_viewer()
+            .pick_viewer(self.pointer_pos())
             .or_else(|| self.layout.active_output().cloned())
         else {
             debug!(%error, "no output to show the view-output error on");
@@ -3754,8 +3760,17 @@ impl Niri {
         self.queue_redraw(&output);
     }
 
+    /// Where the pointer is.
+    ///
+    /// Locks the pointer, so it hangs inside a pointer grab, which already holds that lock.
+    fn pointer_pos(&self) -> Option<Point<f64, Logical>> {
+        Some(self.seat.get_pointer()?.current_location())
+    }
+
     /// The physical output view mode should show a virtual output on.
-    fn pick_viewer(&self) -> Option<Output> {
+    ///
+    /// Takes the pointer's position instead of reading it, so that a pointer grab can call it.
+    fn pick_viewer(&self, pointer_pos: Option<Point<f64, Logical>>) -> Option<Output> {
         let is_physical = |o: &&Output| !is_virtual_output(o);
         let current = self.projection_state.viewing.as_ref().and_then(|viewing| {
             self.layout
@@ -3765,8 +3780,7 @@ impl Niri {
         });
         let active = || self.layout.active_output().filter(is_physical);
         let under_pointer = || {
-            let pos = self.seat.get_pointer()?.current_location();
-            self.physical_output_under(pos)
+            self.physical_output_under(pointer_pos?)
                 .map(|(output, _)| output)
                 .filter(is_physical)
         };
