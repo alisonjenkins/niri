@@ -82,3 +82,44 @@ fn hidden_window_gets_throttled_frame_callbacks() {
         "a hidden window that is not cast should stay throttled"
     );
 }
+
+#[test]
+fn hidden_cast_target_gets_a_frame_callback_every_refresh() {
+    let (mut f, id, surface) = set_up_hidden_window();
+
+    for refresh in 0..3 {
+        let frame = frame_after_one_refresh(&mut f, id, &surface, true);
+        assert!(
+            frame.done.load(Ordering::Relaxed),
+            "hidden cast window missed its frame callback on refresh {refresh}"
+        );
+    }
+}
+
+#[test]
+fn hidden_cast_target_gets_one_frame_callback_per_refresh() {
+    let (mut f, id, surface) = set_up_hidden_window();
+
+    let _ = frame_after_one_refresh(&mut f, id, &surface, true);
+    let output = f.niri_output(1);
+    let answered_in = f.niri().output_state[&output].frame_callback_sequence;
+
+    // Same refresh cycle: a second pass must not answer again, or an empty commit loop spins.
+    let window = f.client(id).window(&surface);
+    let frame = window.request_frame();
+    window.commit();
+    f.roundtrip(id);
+    // The commit made the headless backend redraw and start a new cycle; go back to the old one.
+    f.niri()
+        .output_state
+        .get_mut(&output)
+        .unwrap()
+        .frame_callback_sequence = answered_in;
+    send_frame_callbacks(&mut f, true, false);
+    f.double_roundtrip(id);
+
+    assert!(
+        !frame.done.load(Ordering::Relaxed),
+        "hidden cast window got two frame callbacks in one refresh cycle"
+    );
+}

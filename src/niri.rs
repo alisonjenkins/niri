@@ -6672,10 +6672,8 @@ impl Niri {
                 // Render and send to PipeWire screencast streams.
                 self.render_for_screen_cast(renderer, output, target_presentation_time);
 
-                // FIXME: when a window is hidden, it should probably still receive frame callbacks
-                // and get rendered for screen cast. This is currently
-                // unimplemented, but happens to work by chance, since output
-                // redrawing is more eager than it should be.
+                // Hidden cast windows get frame callbacks in send_frame_callbacks(), and their
+                // commits queue a redraw of this output, which renders them here.
                 self.render_windows_for_screen_cast(renderer, output, target_presentation_time);
             }
 
@@ -7014,12 +7012,14 @@ impl Niri {
         let state = self.output_state.get(output).unwrap();
         let sequence = state.frame_callback_sequence;
 
-        let should_send = |surface: &WlSurface, states: &SurfaceData| {
+        // A window being cast still has to draw when it is hidden, or the cast stalls at the
+        // throttle rate, so cast targets skip the visibility check.
+        let send_to = |surface: &WlSurface, states: &SurfaceData, is_cast_target: bool| {
             // Do the standard primary scanout output check. For pointer surfaces it deduplicates
             // the frame callbacks across potentially multiple outputs, and for regular windows and
             // layer-shell surfaces it avoids sending frame callbacks to invisible surfaces.
             let current_primary_output = surface_primary_scanout_output(surface, states);
-            if current_primary_output.as_ref() != Some(output) {
+            if !is_cast_target && current_primary_output.as_ref() != Some(output) {
                 return None;
             }
 
@@ -7046,15 +7046,18 @@ impl Niri {
                 None
             }
         };
+        let should_send =
+            |surface: &WlSurface, states: &SurfaceData| send_to(surface, states, false);
 
         let frame_callback_time = get_monotonic_time();
 
         for mapped in self.layout.windows_for_output_mut(output) {
+            let is_cast_target = mapped.is_window_cast_target();
             mapped.send_frame(
                 output,
                 frame_callback_time,
                 FRAME_CALLBACK_THROTTLE,
-                should_send,
+                |surface, states| send_to(surface, states, is_cast_target),
             );
         }
 
