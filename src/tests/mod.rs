@@ -15,6 +15,7 @@ mod layer_shell;
 mod projection;
 mod projection_stream;
 mod remove_output;
+mod screencast_frames;
 mod transactions;
 mod virtual_pointer;
 mod window_opening;
