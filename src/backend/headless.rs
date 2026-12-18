@@ -230,6 +230,10 @@ impl Headless {
         Ok(connector)
     }
 
+    pub fn is_virtual_output(&self, output: &Output) -> bool {
+        self.outputs.values().any(|(o, _)| o == output)
+    }
+
     /// Remove a virtual headless output by name.
     /// Returns Ok(()) if successful, Err with message if not found or failed.
     pub fn remove_virtual_output(

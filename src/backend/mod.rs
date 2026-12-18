@@ -208,6 +208,15 @@ impl Backend {
         }
     }
 
+    /// Whether this output is a virtual output, which nothing draws.
+    pub fn is_virtual_output(&self, output: &Output) -> bool {
+        match self {
+            Backend::Tty(tty) => tty.is_virtual_output(output),
+            Backend::Winit(_) => false,
+            Backend::Headless(headless) => headless.is_virtual_output(output),
+        }
+    }
+
     pub fn set_output_on_demand_vrr(&mut self, niri: &mut Niri, output: &Output, enable_vrr: bool) {
         match self {
             Backend::Tty(tty) => tty.set_output_on_demand_vrr(niri, output, enable_vrr),

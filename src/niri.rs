@@ -5931,8 +5931,15 @@ impl Niri {
         let all_invisible = !monitors_active || self.output_state.is_empty();
 
         let config = self.config.borrow();
-        self.layout.with_windows_mut(|mapped, _output| {
+        self.layout.with_windows_mut(|mapped, output| {
             mapped.update_tiled_state(config.prefer_no_csd);
+
+            // Virtual outputs get frame callbacks without being drawn, and their windows are
+            // streamed, so they count as visible even with the physical monitors off.
+            if output.is_some_and(|output| backend.is_virtual_output(output)) {
+                mapped.mark_visible(&self.event_loop);
+                return;
+            }
 
             // We already mark windows as visible elsewhere.
             //

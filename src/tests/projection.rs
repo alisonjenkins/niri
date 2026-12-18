@@ -6010,3 +6010,36 @@ mod overview_band_render_tests {
         }
     }
 }
+
+mod suspend_tests {
+    use smithay::desktop::Window;
+
+    use super::overview_tests::{map_window_on, output_named, set_up};
+    use crate::tests::fixture::Fixture;
+
+    fn is_marked_visible(f: &mut Fixture, window: &Window) -> bool {
+        f.niri()
+            .layout
+            .windows()
+            .find(|(_, mapped)| mapped.window == *window)
+            .map(|(_, mapped)| mapped.is_marked_visible())
+            .unwrap()
+    }
+
+    /// Nothing draws a virtual output, so its windows never get a primary
+    /// scanout output; they must not be suspended for that.
+    #[test]
+    fn virtual_output_windows_stay_unsuspended() {
+        let mut f = set_up((1920, 1080), &[("steam", 1280, 800)]);
+        let id = f.add_client();
+
+        let steam = output_named(&mut f, "steam");
+        let on_virtual = map_window_on(&mut f, id, &steam, 300, 200);
+        let physical = f.niri_output(1);
+        let on_physical = map_window_on(&mut f, id, &physical, 300, 200);
+        f.double_roundtrip(id);
+
+        assert!(is_marked_visible(&mut f, &on_virtual));
+        assert!(!is_marked_visible(&mut f, &on_physical));
+    }
+}
